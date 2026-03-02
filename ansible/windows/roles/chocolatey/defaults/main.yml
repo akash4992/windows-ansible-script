@@ -1,0 +1,3 @@
+---
+# defaults file for roles/chocolatey
+choco_bin_path: "C:\\ProgramData\\chocolatey\\bin"

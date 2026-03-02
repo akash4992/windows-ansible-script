@@ -1,0 +1,23 @@
+---
+# tasks file for roles/chocolatey
+- name: Ensure Chocolatey is installed
+  win_chocolatey:
+    name: chocolatey
+    state: present
+  notify: Refresh Chocolatey PATH
+
+- name: Force PATH update now
+  meta: flush_handlers
+
+- name: Verify Chocolatey installation
+  win_command: choco --version
+  register: choco_version
+  changed_when: false
+  failed_when: false
+
+- name: Fail if Chocolatey is not installed
+  fail:
+    msg: >
+      Chocolatey is not installed or not available in PATH.
+      Please install Chocolatey before continuing.
+  when: choco_version.rc != 0

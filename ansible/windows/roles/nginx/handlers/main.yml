@@ -1,0 +1,11 @@
+---
+# handlers file for roles/nginx
+- name: restart nginx
+  win_shell: |
+    # Stop nginx gracefully
+    nginx -s quit
+    Start-Sleep -Seconds 2
+    # Start nginx
+    Start-Process -FilePath "nginx.exe" -WorkingDirectory "{{ nginx_root_path }}" -WindowStyle Hidden
+  args:
+    chdir: "{{ nginx_root_path }}"

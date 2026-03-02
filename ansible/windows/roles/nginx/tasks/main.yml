@@ -1,0 +1,84 @@
+---
+# tasks file for roles/nginx
+- name: Ensure temp directory exists
+  win_file:
+    path: "{{ temp_dir }}"
+    state: directory
+
+- name: Check if Nginx is already installed
+  win_stat:
+    path: "{{ nginx_root_path }}\\nginx.exe"
+  register: nginx_installed
+
+- name: Check if Nginx ZIP already exists
+  win_stat:
+    path: "{{ temp_dir }}\\{{ nginx_zip }}"
+  register: nginx_zip_exists
+
+- name: Download Nginx {{ nginx_version }} ZIP
+  win_get_url:
+    url: "{{ nginx_url }}"
+    dest: "{{ temp_dir }}\\{{ nginx_zip }}"
+  when: not nginx_installed.stat.exists and not nginx_zip_exists.stat.exists
+
+- name: Extract Nginx to Program Files
+  win_unzip:
+    src: "{{ temp_dir }}\\{{ nginx_zip }}"
+    dest: "{{ program_files_dir }}"
+    creates: "{{ nginx_root_path }}"
+  when: not nginx_installed.stat.exists
+
+- name: Safely add Nginx directory to system PATH
+  win_path:
+    elements:
+      - "{{ nginx_root_path }}"
+    scope: machine
+    state: present
+
+- name: Deploy custom nginx.conf from template
+  win_template:
+    src: nginx.conf.j2
+    dest: "{{ nginx_root_path }}\\conf\\nginx.conf"
+  notify: restart nginx
+
+- name: Start Nginx using cmd
+  win_command: cmd.exe /c nginx.exe
+  args:
+    chdir: "{{ nginx_root_path }}"
+  async: 3600
+  poll: 0
+
+- name: Check Nginx version
+  win_command: nginx -v
+  register: nginx_version_output
+  changed_when: false
+  failed_when: false
+
+- name: Fail if Nginx binary is not available
+  fail:
+    msg: >
+      Nginx is not installed or not available in PATH.
+      Please check Nginx installation.
+  when: nginx_version_output.rc != 0
+
+- name: Wait for Nginx to start
+  win_wait_for:
+    port: "{{ nginx_port }}"
+    timeout: 30
+    delay: 5
+
+- name: Verify Nginx is responding locally
+  win_shell: |
+    try {
+      $response = Invoke-WebRequest -Uri http://127.0.0.1:{{ nginx_port }} -UseBasicParsing -TimeoutSec 5
+      if ($response.StatusCode -eq 200) {
+        exit 0
+      } else {
+        exit 1
+      }
+    } catch {
+      exit 1
+    }
+  register: nginx_check
+  changed_when: false
+  failed_when: nginx_check.rc != 0

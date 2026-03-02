@@ -1,0 +1,86 @@
+---
+# tasks file for roles/couchdb
+
+- name: Ensure temp directory exists
+  win_file:
+    path: "{{ temp_dir }}"
+    state: directory
+
+- name: Download CouchDB MSI
+  win_get_url:
+    url: "{{ couchdb_url }}"
+    dest: "{{ temp_dir }}\\{{ couchdb_msi }}"
+
+- name: Install CouchDB (Windows Service)
+  win_package:
+    path: "{{ temp_dir }}\\{{ couchdb_msi }}"
+    arguments: >
+      /quiet
+      INSTALLSERVICE=1
+    state: present
+
+#  Wait for CouchDB service to be registered
+- name: Wait for CouchDB service to be registered
+  win_shell: |
+    $i = 0
+    while ($i -lt 30) {
+      if (Get-Service -Name "Apache CouchDB" -ErrorAction SilentlyContinue) {
+        exit 0
+      }
+      Start-Sleep -Seconds 2
+      $i++
+    }
+    exit 1
+  changed_when: false
+
+#  Ensure CouchDB config directory exists (do NOT create local.ini explicitly)
+- name: Ensure CouchDB config directory exists
+  win_file:
+    path: "{{ couchdb_ini | win_dirname }}"
+    state: directory
+
+- name: Ensure [admins] section exists
+  win_lineinfile:
+    path: "{{ couchdb_ini }}"
+    line: "[admins]"
+    insertafter: EOF
+    create: yes
+
+- name: Set CouchDB admin credentials
+  win_lineinfile:
+    path: "{{ couchdb_ini }}"
+    regexp: "^{{ couchdb_admin_user }}\\s*="
+    line: "{{ couchdb_admin_user }} = {{ couchdb_admin_password }}"
+    insertafter: "^\\[admins\\]"
+    create: yes
+
+#  Restart AFTER config is written
+- name: Restart CouchDB service
+  win_service:
+    name: "Apache CouchDB"
+    state: restarted
+    start_mode: auto
+
+#  Wait for CouchDB port
+- name: Wait for CouchDB port to be available
+  win_wait_for:
+    host: 127.0.0.1
+    port: "{{ couchdb_port }}"
+    timeout: 120
+
+#  Verify CouchDB
+- name: Verify CouchDB is responding locally
+  win_shell: |
+    try {
+      $response = Invoke-WebRequest -Uri http://127.0.0.1:{{ couchdb_port }} -UseBasicParsing -TimeoutSec 5
+      if ($response.StatusCode -eq 200) {
+        exit 0
+      } else {
+        exit 1
+      }
+    } catch {
+      exit 1
+    }
+  register: couchdb_check
+  changed_when: false
+  failed_when: couchdb_check.rc != 0

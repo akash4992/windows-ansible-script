@@ -1,0 +1,120 @@
+---
+# tasks file for roles/redis
+- name: Ensure Chocolatey is installed
+  win_chocolatey:
+    name: chocolatey
+    state: present
+
+- name: Install Redis {{ redis_version }}
+  win_chocolatey:
+    name: "{{ redis_package_name }}"
+    version: "{{ redis_version }}"
+    state: present
+  register: redis_install
+
+- meta: flush_handlers
+
+- name: Wait for Redis installation to complete
+  win_shell: Start-Sleep -Seconds 5
+  when: redis_install.changed
+
+- name: Check if Redis executable exists
+  win_stat:
+    path: "{{ redis_tools_path }}\\redis-server.exe"
+  register: redis_exe_check
+
+- name: Check if Redis is available using full path
+  win_command: "{{ redis_tools_path }}\\redis-server.exe --version"
+  register: redis_version_output
+  changed_when: false
+  failed_when: false
+  when: redis_exe_check.stat.exists
+
+- name: Fail if Redis is not installed
+  fail:
+    msg: >
+      Redis is not installed. Executable not found at {{ redis_tools_path }}\redis-server.exe.
+      Please check if Chocolatey installed Redis correctly.
+  when: not redis_exe_check.stat.exists
+
+- name: Find Redis server executable path
+  win_find:
+    paths: "{{ redis_tools_path }}"
+    patterns: "redis-server.exe"
+    recurse: no
+  register: redis_executable
+
+- name: Fail if Redis executable not found
+  fail:
+    msg: "Redis server executable not found at {{ redis_tools_path }}"
+  when: redis_executable.files | length == 0
+
+- name: Check if Redis service exists
+  win_service:
+    name: "{{ redis_service_name }}"
+  register: redis_service_check
+  failed_when: false
+
+- name: Check if Redis config file exists
+  win_stat:
+    path: "{{ redis_lib_path }}\\redis.windows.conf"
+  register: redis_config_check
+
+- name: Create Redis service using NSSM (with config)
+  win_command: >
+    nssm install "{{ redis_service_name }}"
+    "{{ redis_executable.files[0].path }}"
+    "{{ redis_lib_path }}\redis.windows.conf"
+  when: not redis_service_check.exists and redis_config_check.stat.exists
+
+- name: Create Redis service using NSSM (without config)
+  win_command: >
+    nssm install "{{ redis_service_name }}"
+    "{{ redis_executable.files[0].path }}"
+  when: not redis_service_check.exists and not redis_config_check.stat.exists
+
+- name: Set Redis service display name
+  win_command: nssm set "{{ redis_service_name }}" DisplayName "{{ redis_service_display_name }}"
+  when: not redis_service_check.exists
+
+- name: Set Redis service description
+  win_command: nssm set "{{ redis_service_name }}" Description "{{ redis_service_description }}"
+  when: not redis_service_check.exists
+
+- name: Set Redis service working directory
+  win_command: nssm set "{{ redis_service_name }}" AppDirectory "{{ redis_lib_path }}"
+  when: not redis_service_check.exists
+
+- name: Set Redis service to auto-restart on failure
+  win_command: nssm set "{{ redis_service_name }}" AppExit Default Restart
+  when: not redis_service_check.exists
+
+- name: Configure Redis service startup type and start service
+  win_service:
+    name: "{{ redis_service_name }}"
+    start_mode: auto
+    state: started
+
+- name: Wait for Redis service to start
+  win_shell: Start-Sleep -Seconds 3
+
+- name: Verify Redis service is running
+  win_service:
+    name: "{{ redis_service_name }}"
+  register: redis_service_status
+  failed_when: redis_service_status.state != 'running'
+
+- name: Test Redis connection
+  win_command: "{{ redis_tools_path }}\\redis-cli.exe ping"
+  register: redis_ping
+  changed_when: false
+  failed_when: false
+
+- name: Display Redis installation status
+  debug:
+    msg: |
+      Redis {{ redis_version }} installation completed
+      Service Name: {{ redis_service_name }}
+      Service Status: {{ redis_service_status.state }}
+      Installation Path: {{ redis_tools_path }}
+      Redis Connection Test: {{ redis_ping.stdout | default('N/A') }}
